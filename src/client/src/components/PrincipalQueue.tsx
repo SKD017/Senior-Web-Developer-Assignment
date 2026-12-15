@@ -3,8 +3,10 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Clock,
+  FileCheck2,
   History,
-  X,
+  Search,
   XCircle,
 } from 'lucide-react';
 import { api } from '../api.ts';
@@ -18,20 +20,29 @@ import {
 } from '../types.ts';
 import { EmptyState, ErrorState, PermissionDeniedState } from './StateViews.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
+import { ToastBanner, type ToastMessage } from './ToastBanner.tsx';
 
 type FilterTab = 'ALL' | CorrectionStatus;
 
+function getInitials(name: string): string {
+  return name
+    .split(' ')
+    .map((p) => p[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join('')
+    .toUpperCase();
+}
+
 export function PrincipalQueue({ user }: { user: AuthenticatedUser }) {
   const [filter, setFilter] = useState<FilterTab>('PENDING');
+  const [searchQuery, setSearchQuery] = useState('');
   const [requests, setRequests] = useState<CorrectionRequestView[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<{ status?: number; message: string } | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [decidingId, setDecidingId] = useState<string | null>(null);
-  const [outcome, setOutcome] = useState<{
-    type: 'success' | 'warning' | 'error';
-    message: string;
-  } | null>(null);
+  const [toast, setToast] = useState<ToastMessage | null>(null);
   const [auditOpenId, setAuditOpenId] = useState<string | null>(null);
   const [auditLogs, setAuditLogs] = useState<Record<string, AuditLogEntry[]>>({});
 
@@ -58,7 +69,6 @@ export function PrincipalQueue({ user }: { user: AuthenticatedUser }) {
 
   async function handleDecision(reqItem: CorrectionRequestView, action: DecisionAction) {
     setDecidingId(reqItem.id);
-    setOutcome(null);
     try {
       const res = await api.decideCorrection(reqItem.id, {
         action,
@@ -66,29 +76,39 @@ export function PrincipalQueue({ user }: { user: AuthenticatedUser }) {
       });
 
       if (res.attendanceUpdated) {
-        setOutcome({
+        setToast({
+          id: Date.now(),
           type: 'success',
-          message: `Approved: ${res.request.studentName}'s attendance on ${res.request.attendanceDate} was updated from ${res.request.originalStatus} to ${res.request.proposedStatus}.`,
+          message: `Approved: ${res.request.studentName}'s attendance on ${res.request.attendanceDate} updated from ${res.request.originalStatus} to ${res.request.proposedStatus}.`,
         });
       } else {
-        setOutcome({
+        setToast({
+          id: Date.now(),
           type: 'warning',
           message: `Rejected: ${res.request.studentName}'s request was declined. Attendance remains ${res.request.currentAttendanceStatus}.`,
         });
       }
 
+      setAuditLogs((prev) => {
+        const copy = { ...prev };
+        delete copy[reqItem.id];
+        return copy;
+      });
+
       await loadRequests();
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
-        setOutcome({
+        setToast({
+          id: Date.now(),
           type: 'error',
-          message: `Conflict: ${err.message}. The queue has been refreshed.`,
+          message: `Conflict: ${err.message}. Queue refreshed.`,
         });
         await loadRequests();
       } else if (err instanceof ApiError && err.status === 403) {
         setError({ status: 403, message: err.message });
       } else {
-        setOutcome({
+        setToast({
+          id: Date.now(),
           type: 'error',
           message: err instanceof ApiError ? err.message : 'Unable to record decision',
         });
@@ -125,8 +145,19 @@ export function PrincipalQueue({ user }: { user: AuthenticatedUser }) {
     ALL: requests.length,
   };
 
-  const visibleRequests =
-    filter === 'ALL' ? requests : requests.filter((r) => r.status === filter);
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleRequests = requests.filter((r) => {
+    if (filter !== 'ALL' && r.status !== filter) return false;
+    if (
+      normalizedQuery &&
+      !r.studentName.toLowerCase().includes(normalizedQuery) &&
+      !r.className.toLowerCase().includes(normalizedQuery) &&
+      !r.requestedByName.toLowerCase().includes(normalizedQuery)
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <div>
@@ -140,47 +171,75 @@ export function PrincipalQueue({ user }: { user: AuthenticatedUser }) {
         </div>
       </div>
 
-      {outcome && (
-        <div
-          className={`alert ${
-            outcome.type === 'success'
-              ? 'alert-success'
-              : outcome.type === 'warning'
-              ? 'alert-warning'
-              : 'alert-error'
-          }`}
-          role="status"
-          aria-live="polite"
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <CheckCircle2 size={18} aria-hidden="true" />
-            <span>{outcome.message}</span>
-          </div>
-          <button
-            type="button"
-            className="btn btn-sm btn-secondary"
-            onClick={() => setOutcome(null)}
-            aria-label="Dismiss outcome notification"
-          >
-            <X size={14} />
-          </button>
-        </div>
-      )}
+      <ToastBanner toast={toast} onDismiss={() => setToast(null)} />
 
-      <div className="tabs" role="tablist" aria-label="Filter requests by status">
-        {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as FilterTab[]).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            aria-selected={filter === tab}
-            className="tab-btn"
-            onClick={() => setFilter(tab)}
-          >
-            {tab === 'ALL' ? 'All Requests' : tab.charAt(0) + tab.slice(1).toLowerCase()}
-            <span className="tab-count">{counts[tab]}</span>
-          </button>
-        ))}
+      <div className="kpi-grid">
+        <div className="kpi-card">
+          <div className="kpi-icon kpi-icon-amber" aria-hidden="true">
+            <Clock size={20} />
+          </div>
+          <div>
+            <div className="kpi-value">{counts.PENDING}</div>
+            <div className="kpi-label">Pending Review</div>
+          </div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-icon kpi-icon-green" aria-hidden="true">
+            <CheckCircle2 size={20} />
+          </div>
+          <div>
+            <div className="kpi-value">{counts.APPROVED}</div>
+            <div className="kpi-label">Approved</div>
+          </div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-icon kpi-icon-red" aria-hidden="true">
+            <XCircle size={20} />
+          </div>
+          <div>
+            <div className="kpi-value">{counts.REJECTED}</div>
+            <div className="kpi-label">Rejected</div>
+          </div>
+        </div>
+        <div className="kpi-card">
+          <div className="kpi-icon kpi-icon-blue" aria-hidden="true">
+            <FileCheck2 size={20} />
+          </div>
+          <div>
+            <div className="kpi-value">{counts.ALL}</div>
+            <div className="kpi-label">Total Requests</div>
+          </div>
+        </div>
+      </div>
+
+      <div className="toolbar" style={{ alignItems: 'center', justifyContent: 'space-between' }}>
+        <div className="tabs" role="tablist" aria-label="Filter requests by status" style={{ marginBottom: 0, borderBottom: 'none', paddingBottom: 0 }}>
+          {(['PENDING', 'APPROVED', 'REJECTED', 'ALL'] as FilterTab[]).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              aria-selected={filter === tab}
+              className="tab-btn"
+              onClick={() => setFilter(tab)}
+            >
+              {tab === 'ALL' ? 'All' : tab.charAt(0) + tab.slice(1).toLowerCase()}
+              <span className="tab-count">{counts[tab]}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="search-wrap" style={{ minWidth: '240px', flex: '0 1 300px' }}>
+          <Search size={16} className="search-icon" aria-hidden="true" />
+          <input
+            type="search"
+            className="input search-input"
+            placeholder="Search student, class, teacher..."
+            aria-label="Search correction requests"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
+        </div>
       </div>
 
       {error ? (
@@ -190,9 +249,13 @@ export function PrincipalQueue({ user }: { user: AuthenticatedUser }) {
       ) : visibleRequests.length === 0 ? (
         <EmptyState
           title={`No ${filter === 'ALL' ? '' : filter.toLowerCase() + ' '}requests`}
-          description={`There are currently no ${
-            filter === 'ALL' ? '' : filter.toLowerCase() + ' '
-          }attendance correction requests for ${user.schoolName}.`}
+          description={
+            searchQuery
+              ? 'No correction requests match your search query.'
+              : `There are currently no ${
+                  filter === 'ALL' ? '' : filter.toLowerCase() + ' '
+                }attendance correction requests for ${user.schoolName}.`
+          }
         />
       ) : (
         <div className="queue-list">
@@ -204,11 +267,17 @@ export function PrincipalQueue({ user }: { user: AuthenticatedUser }) {
             return (
               <article key={reqItem.id} className="queue-card">
                 <div className="queue-card-head">
-                  <div>
-                    <strong style={{ fontSize: '1.02rem' }}>{reqItem.studentName}</strong>{' '}
-                    <span style={{ color: '#475569' }}>({reqItem.rollNumber})</span>
-                    <div style={{ fontSize: '0.84rem', color: '#475569' }}>
-                      {reqItem.className} &middot; Attendance Date: <strong>{reqItem.attendanceDate}</strong>
+                  <div className="student-cell">
+                    <span className="avatar" aria-hidden="true">
+                      {getInitials(reqItem.studentName)}
+                    </span>
+                    <div>
+                      <strong style={{ fontSize: '1.02rem' }}>{reqItem.studentName}</strong>{' '}
+                      <span style={{ color: '#475569' }}>({reqItem.rollNumber})</span>
+                      <div style={{ fontSize: '0.84rem', color: '#475569' }}>
+                        {reqItem.className} &middot; Attendance Date:{' '}
+                        <strong>{reqItem.attendanceDate}</strong>
+                      </div>
                     </div>
                   </div>
                   <StatusBadge status={reqItem.status} />
@@ -298,6 +367,19 @@ export function PrincipalQueue({ user }: { user: AuthenticatedUser }) {
                       {reqItem.decidedAt ? new Date(reqItem.decidedAt).toLocaleString() : '—'}
                       {reqItem.decisionNote ? ` — "${reqItem.decisionNote}"` : ''}
                     </div>
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      onClick={() => void toggleAudit(reqItem.id)}
+                    >
+                      <History size={14} aria-hidden="true" />
+                      {auditOpenId === reqItem.id ? 'Hide Audit Trail' : 'View Audit Trail'}
+                    </button>
+                  </div>
+                )}
+
+                {isPending && (
+                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
                     <button
                       type="button"
                       className="btn btn-sm btn-secondary"
