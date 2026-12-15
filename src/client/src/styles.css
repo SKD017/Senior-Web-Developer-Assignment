@@ -527,7 +527,7 @@ textarea {
 
 .toast-container {
   position: fixed;
-  bottom: 1.25rem;
+  top: 4.75rem;
   right: 1.25rem;
   z-index: 60;
   max-width: 420px;
@@ -604,7 +604,7 @@ textarea {
 @keyframes toastSlideIn {
   from {
     opacity: 0;
-    transform: translateY(12px);
+    transform: translateY(-12px);
   }
   to {
     opacity: 1;
@@ -870,7 +870,8 @@ textarea {
   }
 
   .toast-container {
-    bottom: 0.85rem;
+    top: 4.5rem;
+    bottom: auto;
     left: 0.85rem;
     right: 0.85rem;
     width: auto;
