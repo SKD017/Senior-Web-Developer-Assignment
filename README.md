@@ -27,13 +27,13 @@ npm install
 npm run db:seed
 ```
 
-### Run in Development (API + React Vite Dev Server)
+### Run in Development (API + Client Watch)
 ```bash
 npm run dev
 ```
-- **Web App**: `http://localhost:5173`
-- **API Server**: `http://localhost:3001`
-- **Swagger UI**: `http://localhost:3001/api-docs` (also proxied at `http://localhost:5173/api-docs`)
+- **Web App**: `http://localhost:3001`
+- **API Server**: `http://localhost:3001/api`
+- **Swagger UI**: `http://localhost:3001/api-docs`
 - **OpenAPI JSON**: `http://localhost:3001/api-docs.json`
 
 ### Build & Run Production Bundle
