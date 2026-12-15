@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardEdit,
   Clock,
+  LayoutDashboard,
   Search,
   Users,
   X,
@@ -15,9 +16,11 @@ import {
   ApiError,
   type AttendanceRecordView,
   type AttendanceStatus,
+  type AuthenticatedUser,
   type ClassSummary,
   type CorrectionRequestView,
 } from '../types.ts';
+import { AttendanceBreakdownBar, RolePermissionsCard } from './DashboardWidgets.tsx';
 import { EmptyState, ErrorState, PermissionDeniedState } from './StateViews.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 import { ToastBanner, type ToastMessage } from './ToastBanner.tsx';
@@ -39,8 +42,8 @@ function getInitials(name: string): string {
     .toUpperCase();
 }
 
-export function TeacherDashboard() {
-  const [activeTab, setActiveTab] = useState<'attendance' | 'requests'>('attendance');
+export function TeacherDashboard({ user }: { user: AuthenticatedUser }) {
+  const [activeTab, setActiveTab] = useState<'overview' | 'attendance' | 'requests'>('overview');
   const [classes, setClasses] = useState<ClassSummary[]>([]);
   const [selectedClassId, setSelectedClassId] = useState<string>('');
   const [dateFilter, setDateFilter] = useState<string>('');
@@ -185,13 +188,240 @@ export function TeacherDashboard() {
     (r) => r.status === 'PRESENT' || r.status === 'EXCUSED'
   ).length;
 
+  function renderAttendanceSection() {
+    return (
+      <>
+        <div className="card" style={{ marginBottom: '1rem', padding: '1rem' }}>
+          <div className="toolbar" style={{ marginBottom: '0.75rem' }}>
+            <div className="field">
+              <label htmlFor="class-select">Assigned Class</label>
+              <select
+                id="class-select"
+                className="select"
+                value={selectedClassId}
+                onChange={(e) => void handleClassOrDateChange(e.target.value, dateFilter)}
+              >
+                {classes.map((cls) => (
+                  <option key={cls.id} value={cls.id}>
+                    {cls.name} ({cls.academicYear})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label htmlFor="date-filter">Filter by Date</label>
+              <input
+                id="date-filter"
+                type="date"
+                className="input"
+                value={dateFilter}
+                onChange={(e) => void handleClassOrDateChange(selectedClassId, e.target.value)}
+              />
+            </div>
+            <div className="field">
+              <label htmlFor="student-search">Search Student</label>
+              <div className="search-wrap">
+                <Search size={16} className="search-icon" aria-hidden="true" />
+                <input
+                  id="student-search"
+                  type="search"
+                  className="input search-input"
+                  placeholder="Name or roll number..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                />
+              </div>
+            </div>
+            {dateFilter && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void handleClassOrDateChange(selectedClassId, '')}
+              >
+                Clear Date
+              </button>
+            )}
+          </div>
+
+          <div className="chip-row" aria-label="Filter by attendance status">
+            {(['ALL', ...ATTENDANCE_STATUSES] as const).map((status) => (
+              <button
+                key={status}
+                type="button"
+                className="chip-btn"
+                aria-pressed={statusFilter === status}
+                onClick={() => setStatusFilter(status)}
+              >
+                {status === 'ALL' ? 'All Statuses' : status}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {classes.length === 0 ? (
+          <EmptyState
+            title="No Assigned Classes"
+            description="You are not currently assigned to any classes in this school."
+          />
+        ) : filteredRecords.length === 0 ? (
+          <EmptyState
+            title="No Matching Attendance Entries"
+            description="No submitted attendance records match your current class, date, or search filters."
+          />
+        ) : (
+          <>
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Roll No</th>
+                    <th>Date</th>
+                    <th>Current Status</th>
+                    <th>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRecords.map((rec) => (
+                    <tr key={rec.id}>
+                      <td>
+                        <div className="student-cell">
+                          <span className="avatar" aria-hidden="true">
+                            {getInitials(rec.studentName)}
+                          </span>
+                          <strong>{rec.studentName}</strong>
+                        </div>
+                      </td>
+                      <td>{rec.rollNumber}</td>
+                      <td>{rec.attendanceDate}</td>
+                      <td>
+                        <StatusBadge status={rec.status} />
+                      </td>
+                      <td>
+                        {rec.pendingRequestId ? (
+                          <StatusBadge status="PENDING" />
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-secondary"
+                            onClick={() => openCorrectionModal(rec)}
+                          >
+                            <ClipboardEdit size={15} aria-hidden="true" />
+                            Request Correction
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="mobile-cards">
+              {filteredRecords.map((rec) => (
+                <div key={rec.id} className="queue-card">
+                  <div className="queue-card-head">
+                    <div className="student-cell">
+                      <span className="avatar" aria-hidden="true">
+                        {getInitials(rec.studentName)}
+                      </span>
+                      <div>
+                        <strong>{rec.studentName}</strong>
+                        <div style={{ fontSize: '0.82rem', color: '#475569' }}>
+                          Roll {rec.rollNumber} &middot; {rec.attendanceDate}
+                        </div>
+                      </div>
+                    </div>
+                    <StatusBadge status={rec.status} />
+                  </div>
+                  {rec.pendingRequestId ? (
+                    <div>
+                      <StatusBadge status="PENDING" />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => openCorrectionModal(rec)}
+                    >
+                      <ClipboardEdit size={15} aria-hidden="true" />
+                      Request Correction
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+      </>
+    );
+  }
+
+  function renderRequestsList(items: CorrectionRequestView[]) {
+    if (items.length === 0) {
+      return (
+        <EmptyState
+          title="No Correction Requests Yet"
+          description="Requests you submit for your assigned classes will appear here with their approval status."
+        />
+      );
+    }
+
+    return (
+      <div className="queue-list">
+        {items.map((reqItem) => (
+          <article key={reqItem.id} className="queue-card">
+            <div className="queue-card-head">
+              <div className="student-cell">
+                <span className="avatar" aria-hidden="true">
+                  {getInitials(reqItem.studentName)}
+                </span>
+                <div>
+                  <strong>{reqItem.studentName}</strong> ({reqItem.rollNumber})
+                  <div style={{ fontSize: '0.84rem', color: '#475569' }}>
+                    {reqItem.className} &middot; {reqItem.attendanceDate}
+                  </div>
+                </div>
+              </div>
+              <StatusBadge status={reqItem.status} />
+            </div>
+
+            <div className="status-compare">
+              <div className="status-compare-item">
+                <span className="status-compare-label">Original</span>
+                <StatusBadge status={reqItem.originalStatus} />
+              </div>
+              <ArrowRight size={16} color="#64748b" aria-hidden="true" />
+              <div className="status-compare-item">
+                <span className="status-compare-label">Proposed</span>
+                <StatusBadge status={reqItem.proposedStatus} />
+              </div>
+            </div>
+
+            <div style={{ fontSize: '0.92rem' }}>
+              <strong>Reason:</strong> {reqItem.reason}
+            </div>
+
+            {reqItem.decidedAt && (
+              <div style={{ fontSize: '0.84rem', color: '#475569' }}>
+                Decided by <strong>{reqItem.decidedByName}</strong> on{' '}
+                {new Date(reqItem.decidedAt).toLocaleString()}
+                {reqItem.decisionNote ? ` — "${reqItem.decisionNote}"` : ''}
+              </div>
+            )}
+          </article>
+        ))}
+      </div>
+    );
+  }
+
   return (
     <div>
       <div className="section-header">
         <div>
-          <h1 className="section-title">Teacher Attendance Workspace</h1>
+          <h1 className="section-title">Teacher Dashboard</h1>
           <p className="section-desc">
-            Inspect submitted attendance for your assigned classes and request corrections with audit tracking.
+            Unified workspace for <strong>{user.name}</strong> &middot; {user.schoolName}
           </p>
         </div>
       </div>
@@ -241,6 +471,16 @@ export function TeacherDashboard() {
         <button
           type="button"
           role="tab"
+          aria-selected={activeTab === 'overview'}
+          className="tab-btn"
+          onClick={() => setActiveTab('overview')}
+        >
+          <LayoutDashboard size={15} aria-hidden="true" />
+          Overview
+        </button>
+        <button
+          type="button"
+          role="tab"
           aria-selected={activeTab === 'attendance'}
           className="tab-btn"
           onClick={() => setActiveTab('attendance')}
@@ -255,7 +495,7 @@ export function TeacherDashboard() {
           className="tab-btn"
           onClick={() => setActiveTab('requests')}
         >
-          My Correction Requests
+          My Requests
           <span className="tab-count">{requests.length}</span>
         </button>
       </div>
@@ -266,222 +506,39 @@ export function TeacherDashboard() {
           onRetry={() => void loadData(selectedClassId, dateFilter)}
         />
       ) : loading ? (
-        <div className="card">Loading attendance records...</div>
-      ) : activeTab === 'attendance' ? (
-        <>
-          <div className="card" style={{ marginBottom: '1rem', padding: '1rem' }}>
-            <div className="toolbar" style={{ marginBottom: '0.75rem' }}>
-              <div className="field">
-                <label htmlFor="class-select">Assigned Class</label>
-                <select
-                  id="class-select"
-                  className="select"
-                  value={selectedClassId}
-                  onChange={(e) => void handleClassOrDateChange(e.target.value, dateFilter)}
-                >
-                  {classes.map((cls) => (
-                    <option key={cls.id} value={cls.id}>
-                      {cls.name} ({cls.academicYear})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="field">
-                <label htmlFor="date-filter">Filter by Date</label>
-                <input
-                  id="date-filter"
-                  type="date"
-                  className="input"
-                  value={dateFilter}
-                  onChange={(e) => void handleClassOrDateChange(selectedClassId, e.target.value)}
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="student-search">Search Student</label>
-                <div className="search-wrap">
-                  <Search size={16} className="search-icon" aria-hidden="true" />
-                  <input
-                    id="student-search"
-                    type="search"
-                    className="input search-input"
-                    placeholder="Name or roll number..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                  />
-                </div>
-              </div>
-              {dateFilter && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => void handleClassOrDateChange(selectedClassId, '')}
-                >
-                  Clear Date
-                </button>
-              )}
-            </div>
-
-            <div className="chip-row" aria-label="Filter by attendance status">
-              {(['ALL', ...ATTENDANCE_STATUSES] as const).map((status) => (
-                <button
-                  key={status}
-                  type="button"
-                  className="chip-btn"
-                  aria-pressed={statusFilter === status}
-                  onClick={() => setStatusFilter(status)}
-                >
-                  {status === 'ALL' ? 'All Statuses' : status}
-                </button>
-              ))}
-            </div>
+        <div className="card">Loading teacher dashboard...</div>
+      ) : activeTab === 'overview' ? (
+        <div className="dashboard-grid">
+          <div className="dashboard-col">
+            <AttendanceBreakdownBar
+              records={records}
+              title={`Class Attendance Breakdown${classes[0] ? ` — ${classes.find((c) => c.id === selectedClassId)?.name || classes[0].name}` : ''}`}
+            />
+            {renderAttendanceSection()}
           </div>
-
-          {classes.length === 0 ? (
-            <EmptyState
-              title="No Assigned Classes"
-              description="You are not currently assigned to any classes in this school."
-            />
-          ) : filteredRecords.length === 0 ? (
-            <EmptyState
-              title="No Matching Attendance Entries"
-              description="No submitted attendance records match your current class, date, or search filters."
-            />
-          ) : (
-            <>
-              <div className="table-wrap">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th>Student</th>
-                      <th>Roll No</th>
-                      <th>Date</th>
-                      <th>Current Status</th>
-                      <th>Action</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredRecords.map((rec) => (
-                      <tr key={rec.id}>
-                        <td>
-                          <div className="student-cell">
-                            <span className="avatar" aria-hidden="true">
-                              {getInitials(rec.studentName)}
-                            </span>
-                            <strong>{rec.studentName}</strong>
-                          </div>
-                        </td>
-                        <td>{rec.rollNumber}</td>
-                        <td>{rec.attendanceDate}</td>
-                        <td>
-                          <StatusBadge status={rec.status} />
-                        </td>
-                        <td>
-                          {rec.pendingRequestId ? (
-                            <StatusBadge status="PENDING" />
-                          ) : (
-                            <button
-                              type="button"
-                              className="btn btn-sm btn-secondary"
-                              onClick={() => openCorrectionModal(rec)}
-                            >
-                              <ClipboardEdit size={15} aria-hidden="true" />
-                              Request Correction
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+          <div className="dashboard-col">
+            <RolePermissionsCard user={user} classes={classes} />
+            <section className="card" aria-label="Recent correction requests">
+              <div className="queue-card-head" style={{ marginBottom: '0.75rem' }}>
+                <h2 className="section-title" style={{ fontSize: '1.02rem' }}>
+                  Recent Correction Requests
+                </h2>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={() => setActiveTab('requests')}
+                >
+                  View All ({requests.length})
+                </button>
               </div>
-
-              <div className="mobile-cards">
-                {filteredRecords.map((rec) => (
-                  <div key={rec.id} className="queue-card">
-                    <div className="queue-card-head">
-                      <div className="student-cell">
-                        <span className="avatar" aria-hidden="true">
-                          {getInitials(rec.studentName)}
-                        </span>
-                        <div>
-                          <strong>{rec.studentName}</strong>
-                          <div style={{ fontSize: '0.82rem', color: '#475569' }}>
-                            Roll {rec.rollNumber} &middot; {rec.attendanceDate}
-                          </div>
-                        </div>
-                      </div>
-                      <StatusBadge status={rec.status} />
-                    </div>
-                    {rec.pendingRequestId ? (
-                      <div>
-                        <StatusBadge status="PENDING" />
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={() => openCorrectionModal(rec)}
-                      >
-                        <ClipboardEdit size={15} aria-hidden="true" />
-                        Request Correction
-                      </button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </>
-      ) : requests.length === 0 ? (
-        <EmptyState
-          title="No Correction Requests Yet"
-          description="Requests you submit for your assigned classes will appear here with their approval status."
-        />
-      ) : (
-        <div className="queue-list">
-          {requests.map((reqItem) => (
-            <article key={reqItem.id} className="queue-card">
-              <div className="queue-card-head">
-                <div className="student-cell">
-                  <span className="avatar" aria-hidden="true">
-                    {getInitials(reqItem.studentName)}
-                  </span>
-                  <div>
-                    <strong>{reqItem.studentName}</strong> ({reqItem.rollNumber})
-                    <div style={{ fontSize: '0.84rem', color: '#475569' }}>
-                      {reqItem.className} &middot; {reqItem.attendanceDate}
-                    </div>
-                  </div>
-                </div>
-                <StatusBadge status={reqItem.status} />
-              </div>
-
-              <div className="status-compare">
-                <div className="status-compare-item">
-                  <span className="status-compare-label">Original</span>
-                  <StatusBadge status={reqItem.originalStatus} />
-                </div>
-                <ArrowRight size={16} color="#64748b" aria-hidden="true" />
-                <div className="status-compare-item">
-                  <span className="status-compare-label">Proposed</span>
-                  <StatusBadge status={reqItem.proposedStatus} />
-                </div>
-              </div>
-
-              <div style={{ fontSize: '0.92rem' }}>
-                <strong>Reason:</strong> {reqItem.reason}
-              </div>
-
-              {reqItem.decidedAt && (
-                <div style={{ fontSize: '0.84rem', color: '#475569' }}>
-                  Decided by <strong>{reqItem.decidedByName}</strong> on{' '}
-                  {new Date(reqItem.decidedAt).toLocaleString()}
-                  {reqItem.decisionNote ? ` — "${reqItem.decisionNote}"` : ''}
-                </div>
-              )}
-            </article>
-          ))}
+              {renderRequestsList(requests.slice(0, 3))}
+            </section>
+          </div>
         </div>
+      ) : activeTab === 'attendance' ? (
+        renderAttendanceSection()
+      ) : (
+        renderRequestsList(requests)
       )}
 
       {editingRecord && (

@@ -76,7 +76,7 @@ export function App() {
         ) : !user ? (
           <LoginView onLoggedIn={setUser} />
         ) : user.role === 'TEACHER' ? (
-          <TeacherDashboard />
+          <TeacherDashboard user={user} />
         ) : (
           <PrincipalQueue user={user} />
         )}
